@@ -81,7 +81,12 @@ import org.hisp.dhis.jsontree.internal.NotNull;
  * @author Jan Bernitt
  */
 public interface JsonNode
-    extends JsonProbe, JsonSelectable<JsonNode>, Serializable, Textual, Map.Entry<Text, JsonNode> {
+    extends JsonProbe,
+    JsonCheck<JsonNode>,
+        JsonSelectable<JsonNode>,
+        Serializable,
+        Textual,
+        Map.Entry<Text, JsonNode> {
 
   /**
    * Behaviour requested by the caller of how to utilise the internal node cache
@@ -252,6 +257,15 @@ public interface JsonNode
   static JsonNode of(
       byte[] bytes, Charset encoding, @CheckNull GetListener onGet, Index auto) {
     return JsonTree.of(CharDecoder.decode(bytes, encoding), onGet, auto);
+  }
+
+  /**
+   * @apiNote exists to support mixin style interfaces that need a self-reference
+   * @since 1.15
+   */
+  @Override
+  default JsonNode asMixed() {
+    return this;
   }
 
   /**

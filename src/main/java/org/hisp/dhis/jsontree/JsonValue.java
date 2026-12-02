@@ -60,9 +60,9 @@ import static java.util.Objects.requireNonNull;
  *   <li>{@link JsonBoolean}
  * </ul>
  *
- * In addition, there is {@link JsonContainer} as a common base type of {@link JsonObject}
- * and {@link JsonArray}, as well as {@link JsonPrimitive} as common base type of {@link
- * JsonString}, {@link JsonNumber} and {@link JsonBoolean}.
+ * In addition, there is {@link JsonContainer} as a common base type of {@link JsonObject} and
+ * {@link JsonArray}, as well as {@link JsonPrimitive} as common base type of {@link JsonString},
+ * {@link JsonNumber} and {@link JsonBoolean}.
  *
  * <p>In addition {@link JsonList} is a typed JSON array of uniform elements (which can be
  * understood as a typed wrapper around a {@link JsonArray}).
@@ -90,7 +90,8 @@ import static java.util.Objects.requireNonNull;
  * @see JsonMixed
  */
 @Validation.Ignore
-public interface JsonValue extends JsonProbe, JsonSelectable<JsonMixed>, Map.Entry<Text, JsonValue> {
+public interface JsonValue
+    extends JsonProbe, JsonCheck<JsonMixed>, JsonSelectable<JsonMixed>, Map.Entry<Text, JsonValue> {
 
   /**
    * Lift an actual {@link JsonNode} tree to a virtual {@link JsonValue}.
@@ -157,6 +158,19 @@ public interface JsonValue extends JsonProbe, JsonSelectable<JsonMixed>, Map.Ent
   JsonPath path();
 
   /**
+   * @apiNote This gives access to the JSON raw {@link Text} and requires that the value {@link
+   *     #exists()}. To get the text content equivalent of a simple node use {@link
+   *     JsonString#text()}
+   * @see JsonString#text()
+   * @since 1.15
+   */
+  @Override
+  @TerminalOp(canBeUndefined = true)
+  default @NotNull Text textValue() {
+    return node().textValue();
+  }
+
+  /**
    * @apiNote This is inherited from {@link Map.Entry} so that {@link JsonValue}s can be entries at
    *     the same time
    * @return the tail segment of this value's {@link #path()} (which for an object parent is the
@@ -208,6 +222,21 @@ public interface JsonValue extends JsonProbe, JsonSelectable<JsonMixed>, Map.Ent
   <T> T to(Class<T> type) throws JsonAccessException;
 
   /**
+   * Access this nodes value mapped.
+   *
+   * @apiNote This method mostly exists to allow fluent API of custom converter logic where
+   *     otherwise such logic would be located in a static helper to which the node is passed as
+   *     argument.
+   * @param f mapping function
+   * @return this value mapped by the given function
+   * @param <T> target Java type
+   * @since 1.15
+   */
+  default <T> T to(Function<JsonMixed, T> f) {
+    return f.apply(as(JsonMixed.class));
+  }
+
+  /**
    * @return this node's type or null if this node does not exist in the actual tree
    * @since 0.11
    */
@@ -226,47 +255,6 @@ public interface JsonValue extends JsonProbe, JsonSelectable<JsonMixed>, Map.Ent
    */
   @TerminalOp(canBeUndefined = true)
   boolean exists();
-
-  /**
-   * @return true if this JSON node either does not exist at all or is defined as JSON {@code null},
-   *     otherwise false
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isUndefined() {
-    return !exists() || isNull();
-  }
-
-  /**
-   * @return true if the value exists and is an JSON number node and has no fraction part or a
-   *     fraction of zero
-   * @since 0.10
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isInteger() {
-    return isNumber() && node().textValue().isIntegerValue();
-  }
-
-  /**
-   * @return true, if this node is a string of exactly "NaN" as specified for the special value for
-   *     Java doubles
-   * @since 1.9
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isNaN() {
-    return isString() && node().textValue().contentEquals("NaN");
-  }
-
-  /**
-   * @return true, if this node is a string of exactly "Infinity" or "-Infinity" as specified for the
-   *     special value for Java doubles
-   * @since 1.9
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isInfinity() {
-    return isString()
-        && (node().textValue().contentEquals("Infinity")
-            || node().textValue().contentEquals("-Infinity"));
-  }
 
   /**
    * "Cast" this JSON value to a more specific type. Note that any type can be switched to any other
@@ -314,6 +302,14 @@ public interface JsonValue extends JsonProbe, JsonSelectable<JsonMixed>, Map.Ent
    */
   default JsonArray asArray() {
     return as(JsonArray.class);
+  }
+
+  /**
+   * @return This value as {@link JsonMixed} (same as {@code as(JsonMixed.class)})
+   * @since 1.15
+   */
+  default JsonMixed asMixed() {
+    return as(JsonMixed.class);
   }
 
   /**

@@ -2,6 +2,9 @@ package org.hisp.dhis.jsontree;
 
 import static java.lang.System.Logger.Level.WARNING;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
@@ -40,9 +43,31 @@ final class CharDecoder {
     return dest;
   }
 
+  private static final VarHandle LONG_LE =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+  private static final long HIGH_BITS = 0x8080808080808080L;
+
   private static char[] decodeIso88591(byte[] src) {
-    char[] dest = new char[src.length];
-    for (int i = 0; i < src.length; i++) dest[i] = (char) (src[i] & 0xFF); // ISO‑8859‑1 / Latin‑1
+    return decodeLatin1(src, 0, src.length);
+  }
+
+  private static char[] decodeLatin1(byte[] src, int start, int end) {
+    int n = end - start;
+    char[] dest = new char[n];
+    int i = 0; // dest index; src index is start + i
+    while (i + 8 <= n) {
+      long w = (long) LONG_LE.get(src, start + i);
+      dest[i    ] = (char) ( w         & 0xFF);
+      dest[i + 1] = (char) ((w >>>  8) & 0xFF);
+      dest[i + 2] = (char) ((w >>> 16) & 0xFF);
+      dest[i + 3] = (char) ((w >>> 24) & 0xFF);
+      dest[i + 4] = (char) ((w >>> 32) & 0xFF);
+      dest[i + 5] = (char) ((w >>> 40) & 0xFF);
+      dest[i + 6] = (char) ((w >>> 48) & 0xFF);
+      dest[i + 7] = (char) ((w >>> 56) & 0xFF);
+      i += 8;
+    }
+    while (i < n) dest[i] = (char) (src[start + i++] & 0xFF);
     return dest;
   }
 
@@ -55,14 +80,32 @@ final class CharDecoder {
         && src[i + 2] == (byte) 0xBF) {
       i = 3; // skip the BOM bytes
     }
+    int countOrNeg = countCharsUTF8(src, i, length);
+    // extra fast path: entire input is ASCII
+    if (countOrNeg < 0) return decodeLatin1(src, i, length);  // pure ASCII
+    int charCount = countOrNeg;
     int errors = 0;
     int offset = 0;
-    int charCount = countCharsUTF8(src, i, length);
-    // if all chars only need 1 byte we are dealing with ASCII only
-    // and we can short-circuit to the simple loop
-    if (charCount == length) return decodeIso88591(src);
     char[] dest = new char[charCount];
     while (i < length) {
+      // fast path: next 8 bytes are all ASCII
+      if (i + 8 <= length && offset + 8 <= dest.length) {
+        long w = (long) LONG_LE.get(src, i);
+        if ((w & HIGH_BITS) == 0) {
+          dest[offset    ] = (char) ( w         & 0xFF);
+          dest[offset + 1] = (char) ((w >>>  8) & 0xFF);
+          dest[offset + 2] = (char) ((w >>> 16) & 0xFF);
+          dest[offset + 3] = (char) ((w >>> 24) & 0xFF);
+          dest[offset + 4] = (char) ((w >>> 32) & 0xFF);
+          dest[offset + 5] = (char) ((w >>> 40) & 0xFF);
+          dest[offset + 6] = (char) ((w >>> 48) & 0xFF);
+          dest[offset + 7] = (char) ((w >>> 56) & 0xFF);
+          i += 8;
+          offset += 8;
+          continue;
+        }
+      }
+      // slow path: byte-by-byte decode
       int b = src[i++] & 0xFF; // treat as unsigned
       if (b < 0x80) { // 0xxxxxxx (ASCII)
         dest[offset++] = (char) b;
@@ -109,41 +152,30 @@ final class CharDecoder {
   }
 
   /**
-   * Counts the exact number of {@code char}s the UTF-8 decoder will produce.
-   *
-   * <p>Uses the leading byte of each sequence to determine its byte-length and jumps
-   * directly to the next code point, without inspecting continuation bytes. This
-   * mirrors what {@link #decodeUTF8(byte[])} actually does: it also does
-   * not validate continuation bytes, only checks that enough bytes remain. For
-   * truncated sequences the decoder writes a single replacement char and stops; this
-   * counter may count one extra char for a 4-byte sequence truncated at EOF, but
-   * since the decoder's caller uses the returned write offset rather than the array
-   * length, an over-estimate is harmless (it produces unused trailing slots that are
-   * never read). An under-estimate would cause an ArrayIndexOutOfBoundsException;
-   * this counter never under-counts.
+   * @return the number of {@code char}s to allocate. If the input is pure
+   *         ASCII the return value is negated, i.e. {@code -N} means
+   *         "N chars, all ASCII". The caller must only use the magnitude
+   *         when {@code >= 0}; when {@code < 0} it takes the fast path.
    */
   private static int countCharsUTF8(byte[] src, int start, int length) {
     int count = 0;
     int i = start;
+    int anyHigh = 0;
     while (i < length) {
       int b = src[i] & 0xFF;
-      if (b < 0xC0) {          // 0xxxxxxx (ASCII) or 10xxxxxx (stray continuation)
-        i += 1;
-        count += 1;
-      } else if (b < 0xE0) {   // 110xxxxx → 2-byte sequence
-        i += 2;
-        count += 1;
-      } else if (b < 0xF0) {   // 1110xxxx → 3-byte sequence
-        i += 3;
-        count += 1;
-      } else if (b < 0xF8) {   // 11110xxx → 4-byte sequence → surrogate pair
-        i += 4;
-        count += 2;
-      } else {                 // 0xF8-0xFF: invalid lead byte (RFC 3629)
-        i += 1;
-        count += 1;
+      anyHigh |= b;
+      if (b < 0xC0) {          // 0xxxxxxx ASCII or 10xxxxxx stray
+        i += 1; count += 1;
+      } else if (b < 0xE0) {   // 110xxxxx
+        i += 2; count += 1;
+      } else if (b < 0xF0) {   // 1110xxxx
+        i += 3; count += 1;
+      } else if (b < 0xF8) {   // 11110xxx
+        i += 4; count += 2;
+      } else {                 // 0xF8-0xFF invalid lead
+        i += 1; count += 1;
       }
     }
-    return count;
+    return (anyHigh & 0x80) == 0 ? -count : count;
   }
 }
