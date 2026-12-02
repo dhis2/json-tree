@@ -91,7 +91,7 @@ import static java.util.Objects.requireNonNull;
  */
 @Validation.Ignore
 public interface JsonValue
-    extends JsonProbe, JsonCheck<JsonValue>, JsonSelectable<JsonMixed>, Map.Entry<Text, JsonValue> {
+    extends JsonProbe, JsonCheck<JsonMixed>, JsonSelectable<JsonMixed>, Map.Entry<Text, JsonValue> {
 
   /**
    * Lift an actual {@link JsonNode} tree to a virtual {@link JsonValue}.
@@ -156,6 +156,19 @@ public interface JsonValue
    */
   @NotNull
   JsonPath path();
+
+  /**
+   * @apiNote This gives access to the JSON raw {@link Text} and requires that the value {@link
+   *     #exists()}. To get the text content equivalent of a simple node use {@link
+   *     JsonString#text()}
+   * @see JsonString#text()
+   * @since 1.15
+   */
+  @Override
+  @TerminalOp(canBeUndefined = true)
+  default @NotNull Text textValue() {
+    return node().textValue();
+  }
 
   /**
    * @apiNote This is inherited from {@link Map.Entry} so that {@link JsonValue}s can be entries at
@@ -242,47 +255,6 @@ public interface JsonValue
    */
   @TerminalOp(canBeUndefined = true)
   boolean exists();
-
-  /**
-   * @return true if this JSON node either does not exist at all or is defined as JSON {@code null},
-   *     otherwise false
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isUndefined() {
-    return !exists() || isNull();
-  }
-
-  /**
-   * @return true if the value exists and is an JSON number node and has no fraction part or a
-   *     fraction of zero
-   * @since 0.10
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isInteger() {
-    return isNumber() && node().textValue().isIntegerValue();
-  }
-
-  /**
-   * @return true, if this node is a string of exactly "NaN" as specified for the special value for
-   *     Java doubles
-   * @since 1.9
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isNaN() {
-    return isString() && node().textValue().contentEquals("NaN");
-  }
-
-  /**
-   * @return true, if this node is a string of exactly "Infinity" or "-Infinity" as specified for the
-   *     special value for Java doubles
-   * @since 1.9
-   */
-  @TerminalOp(canBeUndefined = true)
-  default boolean isInfinity() {
-    if (!isString()) return false;
-    Text text = node().textValue();
-    return (text.contentEquals("Infinity") || text.contentEquals("-Infinity"));
-  }
 
   /**
    * "Cast" this JSON value to a more specific type. Note that any type can be switched to any other

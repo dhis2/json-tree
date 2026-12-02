@@ -13,9 +13,22 @@ import org.hisp.dhis.jsontree.internal.TerminalOp;
  * @author Jan Bernitt
  * @since 1.9
  */
-public interface JsonProbe {
+public interface JsonProbe extends Textual {
 
   JsonPath path();
+
+  JsonNodeType type();
+
+  default boolean exists() { return true; }
+
+  /**
+   * @return true if this JSON node either does not exist at all or is defined as JSON {@code null},
+   *     otherwise false
+   */
+  @TerminalOp(canBeUndefined = true)
+  default boolean isUndefined() {
+    return !exists() || isNull();
+  }
 
   /**
    * @return true if this node is the root of the tree, false otherwise
@@ -24,8 +37,6 @@ public interface JsonProbe {
   default boolean isRoot() {
     return path().isEmpty();
   }
-
-  JsonNodeType type();
 
   /**
    * @return true if the value exists and is defined JSON {@code null}
@@ -89,5 +100,37 @@ public interface JsonProbe {
   default boolean isSimple() {
     JsonNodeType type = type();
     return type != null && type != JsonNodeType.OBJECT && type != JsonNodeType.ARRAY;
+  }
+
+  /**
+   * @return true if the value exists and is an JSON number node and has no fraction part or a
+   *     fraction of zero
+   * @since 0.10
+   */
+  @TerminalOp(canBeUndefined = true)
+  default boolean isInteger() {
+    return isNumber() && textValue().isIntegerValue();
+  }
+
+  /**
+   * @return true, if this node is a string of exactly "NaN" as specified for the special value for
+   *     Java doubles
+   * @since 1.9
+   */
+  @TerminalOp(canBeUndefined = true)
+  default boolean isNaN() {
+    return isString() && textValue().contentEquals("NaN");
+  }
+
+  /**
+   * @return true, if this node is a string of exactly "Infinity" or "-Infinity" as specified for the
+   *     special value for Java doubles
+   * @since 1.9
+   */
+  @TerminalOp(canBeUndefined = true)
+  default boolean isInfinity() {
+    if (!isString()) return false;
+    Text text = textValue();
+    return (text.contentEquals("Infinity") || text.contentEquals("-Infinity"));
   }
 }

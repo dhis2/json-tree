@@ -260,6 +260,15 @@ public interface JsonNode
   }
 
   /**
+   * @apiNote exists to support mixin style interfaces that need a self-reference
+   * @since 1.15
+   */
+  @Override
+  default JsonNode asMixed() {
+    return this;
+  }
+
+  /**
    * @return the type of the node as derived from the node beginning
    */
   @NotNull
